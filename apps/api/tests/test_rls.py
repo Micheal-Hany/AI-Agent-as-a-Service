@@ -6,7 +6,7 @@ APP = os.environ.get("DATABASE_URL", "").replace("postgresql+asyncpg", "postgres
 pytestmark = pytest.mark.skipif(not ADMIN or not APP, reason="DB env not set")
 
 async def test_cross_tenant_isolation():
-    admin = await asyncpg.connect(ADMIN)
+    admin = await asyncpg.connect(ADMIN, server_settings={"search_path": "platform"})
     a = await admin.fetchval("insert into tenants(name) values('A') returning id")
     b = await admin.fetchval("insert into tenants(name) values('B') returning id")
     for t in (a, b):

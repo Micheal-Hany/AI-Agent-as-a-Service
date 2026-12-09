@@ -2,6 +2,9 @@ from dataclasses import dataclass
 from typing import Callable
 from pydantic import BaseModel
 
+class ScopeError(Exception):
+    """The caller asked for data outside their allowed scope (e.g. another servant's class)."""
+
 @dataclass
 class Capability:
     name: str

@@ -1,4 +1,7 @@
-create extension if not exists pgcrypto;
+
+-- Supabase exposes only `public` through the REST API (anon key). Platform tables live in their own schema.
+create schema if not exists platform;
+set search_path to platform;
 
 create table tenants (
   id uuid primary key default gen_random_uuid(),
@@ -123,7 +126,7 @@ create policy tenant_self on tenants
 -- API-key lookup happens BEFORE a tenant is known -> narrow SECURITY DEFINER function
 create or replace function auth_lookup_api_key(p_hash text)
 returns table(tenant_id uuid, scopes text[], status text, safe_mode boolean)
-language sql security definer set search_path = public as $$
+language sql security definer set search_path = platform as $$
   select k.tenant_id, k.scopes, t.status, t.safe_mode
   from api_keys k join tenants t on t.id = k.tenant_id
   where k.key_hash = p_hash and k.revoked_at is null
@@ -131,5 +134,21 @@ $$;
 revoke all on function auth_lookup_api_key(text) from public;
 grant execute on function auth_lookup_api_key(text) to app_user;
 
-grant usage on schema public to app_user;
-grant select, insert, update, delete on all tables in schema public to app_user;
+grant usage on schema platform to app_user;
+grant select, insert, update, delete on all tables in schema platform to app_user;
+alter default privileges in schema platform grant select, insert, update, delete on tables to app_user;
+alter role app_user set search_path = platform;
+
+-- Supabase API roles (absent on plain Postgres) must never touch this schema
+do $$ begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on schema platform from anon;
+    revoke all on all tables in schema platform from anon;
+    revoke all on all functions in schema platform from anon;
+  end if;
+  if exists (select 1 from pg_roles where rolname = 'authenticated') then
+    revoke all on schema platform from authenticated;
+    revoke all on all tables in schema platform from authenticated;
+    revoke all on all functions in schema platform from authenticated;
+  end if;
+end $$;

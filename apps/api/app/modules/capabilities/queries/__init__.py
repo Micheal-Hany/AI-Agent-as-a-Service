@@ -1,2 +1,2 @@
-# Import query modules here so they self-register in REGISTRY, e.g.:
-# from . import customers, sales
+# Importing a module registers its queries in REGISTRY.
+from . import church  # noqa: F401

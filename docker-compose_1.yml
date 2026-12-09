@@ -1,0 +1,103 @@
+# Everything local: platform DB, demo church DB, API. Optional: local LLM (profile local-llm), tests (profile test).
+name: agent-platform
+
+x-api-env: &api-env
+  AI_BASE_URL: ${AI_BASE_URL:-https://api.groq.com/openai/v1}
+  AI_MODEL: ${AI_MODEL:-openai/gpt-oss-20b}
+  AI_API_KEY: ${AI_API_KEY:-none}
+  AI_MAX_TOOL_ROUNDS: ${AI_MAX_TOOL_ROUNDS:-5}
+  AI_MAX_SECONDS: ${AI_MAX_SECONDS:-60}
+  ADMIN_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-dev}@platform-db:5432/agentplatform
+  APP_DB_PASSWORD: ${APP_DB_PASSWORD:-app_dev_pw}
+  DATABASE_URL: postgresql+asyncpg://app_user:${APP_DB_PASSWORD:-app_dev_pw}@platform-db:5432/agentplatform
+  DATA_DATABASE_URL: postgresql+asyncpg://agent_readonly:${CHURCH_RO_PASSWORD:-agent_ro_dev}@church-db:5432/church
+
+services:
+  platform-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
+      POSTGRES_DB: agentplatform
+    volumes:
+      - platform_data:/var/lib/postgresql/data
+      - ./infra/platform-db/01_test_db.sql:/docker-entrypoint-initdb.d/01_test_db.sql:ro
+    ports: ["127.0.0.1:5433:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d agentplatform"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  church-db:                       # DEMO data only (fake students). Real data: see README.
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev}
+      POSTGRES_DB: church
+      CHURCH_RO_PASSWORD: ${CHURCH_RO_PASSWORD:-agent_ro_dev}
+    volumes:
+      - church_data:/var/lib/postgresql/data
+      - ./apps/api/tests/fixtures/church_subset.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./apps/api/tests/fixtures/church_seed.sql:/docker-entrypoint-initdb.d/02_demo_seed.sql:ro
+      - ./infra/church-db/03_roles_and_test_db.sh:/docker-entrypoint-initdb.d/03_roles_and_test_db.sh:ro
+      - ./apps/api/data_views/agent_views.sql:/docker-entrypoint-initdb.d/04_agent_views.sql:ro
+    ports: ["127.0.0.1:5434:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d church"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:                         # one-shot: schema `platform`, role app_user, RLS
+    build: .
+    command: ["python", "/srv/scripts/migrate.py"]
+    environment: *api-env
+    depends_on:
+      platform-db: {condition: service_healthy}
+    restart: "no"
+
+  api:
+    build: .
+    restart: unless-stopped
+    environment: *api-env
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      church-db: {condition: service_healthy}
+    ports: ["127.0.0.1:8000:8000"]
+
+  tests:                           # docker compose --profile test run --rm tests
+    profiles: ["test"]
+    build: .
+    command: ["sh", "-c", "python /srv/scripts/migrate.py && python -m pytest -q -p no:cacheprovider"]
+    environment:
+      <<: *api-env
+      ADMIN_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-dev}@platform-db:5432/agentplatform_test
+      DATABASE_URL: postgresql+asyncpg://app_user:${APP_DB_PASSWORD:-app_dev_pw}@platform-db:5432/agentplatform_test
+      CHURCH_ADMIN_URL: postgresql://postgres:${POSTGRES_PASSWORD:-dev}@church-db:5432/church_test
+      DATA_DATABASE_URL: postgresql+asyncpg://agent_readonly:${CHURCH_RO_PASSWORD:-agent_ro_dev}@church-db:5432/church_test
+    depends_on:
+      platform-db: {condition: service_healthy}
+      church-db: {condition: service_healthy}
+
+  evals:                           # docker compose --profile eval run --rm evals   (reports -> ./evals/reports)
+    profiles: ["eval"]
+    build: .
+    working_dir: /srv
+    command: ["python", "/srv/evals/run.py", "--base-url", "http://api:8000", "--auto-tenant"]
+    environment: *api-env
+    volumes: ["./evals/reports:/srv/evals/reports"]
+    depends_on:
+      api: {condition: service_started}
+
+  ollama:                          # docker compose --profile local-llm up -d ollama
+    profiles: ["local-llm"]
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes: ["ollama_models:/root/.ollama"]
+    ports: ["127.0.0.1:11434:11434"]
+
+volumes:
+  platform_data:
+  church_data:
+  ollama_models:

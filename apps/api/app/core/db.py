@@ -1,9 +1,16 @@
 from contextlib import asynccontextmanager
+from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from .config import settings
 
-engine = create_async_engine(settings.DATABASE_URL, pool_pre_ping=True)
+engine = create_async_engine(
+    settings.DATABASE_URL, pool_pre_ping=True, pool_size=10, max_overflow=5,
+    # safe behind Supabase poolers (session or transaction mode). Tenant id is set with
+    # set_config(..., is_local=true) inside the request transaction, so it never leaks across pooled connections.
+    connect_args={"statement_cache_size": 0, "prepared_statement_cache_size": 0,
+                  "prepared_statement_name_func": lambda: f"__asyncpg_{uuid4()}__"},
+)
 
 @asynccontextmanager
 async def tenant_session(tenant_id):

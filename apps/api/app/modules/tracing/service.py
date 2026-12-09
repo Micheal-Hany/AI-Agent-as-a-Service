@@ -27,9 +27,9 @@ async def log_tool(db, ctx, execution_id, cap_name, version, params, decision, r
          "s": json.dumps(result_summary, default=str) if result_summary is not None else None,
          "err": error, "ms": duration_ms})
 
-async def finish_execution(db, execution_id, status, prompt_tokens, completion_tokens, duration_ms, reasoning_summary=None):
+async def finish_execution(db, execution_id, status, prompt_tokens, completion_tokens, duration_ms, reasoning_summary=None, error=None):
     await db.execute(text(
         "update executions set status=:s, prompt_tokens=:p, completion_tokens=:c, "
-        "duration_ms=:d, reasoning_summary=:r where id=:id"),
+        "duration_ms=:d, reasoning_summary=:r, error=:e where id=:id"),
         {"s": status, "p": prompt_tokens, "c": completion_tokens, "d": duration_ms,
-         "r": reasoning_summary, "id": execution_id})
+         "r": reasoning_summary, "e": error, "id": execution_id})
